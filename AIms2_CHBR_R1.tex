@@ -10,11 +10,18 @@
 \usepackage[natbibapa]{apacite} % APA 7th-style citations and reference list (loads natbib internally); requires \bibliographystyle{apacite7} (see below)
 \setcitestyle{notesep={; }}
 % apacite follows the APA 6 conventions; APA 7 drops "Retrieved from" and prints DOIs as https://doi.org/... links
+% Further APA 7 adjustments to apacite's reference-list macros (activated in \AtBeginDocument below):
+\newcommand{\APAsevenRefNote}[1]{#1}% status notes (e.g., "Advance online publication.") without parentheses
+\newcommand{\APAsevenThesis}[3]{[#1, #3]}% thesis descriptor in square brackets: [Doctoral dissertation, University]
 \AtBeginDocument{%
   \renewcommand{\BRetrievedFrom}{}%
   \renewcommand{\BRetrieved}[1]{}%
   \renewcommand{\doiprefix}{https://doi.org/\ignorespaces}%
+  \let\APACrefnote\APAsevenRefNote
+  \let\APACtypeAddressSchool\APAsevenThesis
 }
+% APA 7: URLs in the reference list in the same font as the surrounding text (\bibliographytypesize is apacite's hook at the start of the reference list)
+\renewcommand{\bibliographytypesize}{\normalsize\urlstyle{same}}
 
 \usepackage[pdfborder={0 0 0}, breaklinks=true, hyperfootnotes=false, hypertexnames=false]{hyperref}
 \usepackage{microtype}
