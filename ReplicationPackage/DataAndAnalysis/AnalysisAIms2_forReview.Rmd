@@ -24,7 +24,7 @@ This script reproduces every figure and the in-text statistics reported in the
 paper. It is organised to follow the structure of the Results section.
 
 Required raw data files (expected in the same folder as this script):
-  * 260206_1528_537_lotteryChoices.xls     (decision-level data, tab-separated)
+  * 260206_1528_537_lotteryChoices.csv     (decision-level data, tab-separated)
   * allSubjects.csv                        (participant-level data)
   * prolific_demographic_export_approved.csv (Prolific demographics / timing)
   * pilot_data_complete_iw.csv             (earlier, non-preregistered pilot study;
@@ -93,15 +93,13 @@ algo_cols <- c("Pref" = col_pref, "EV" = col_ev)
 Paths are relative to this script's location (replication-package layout).
 
 ```{r load-data}
-choices <- read.delim("260206_1528_537_lotteryChoices.csv")
+# "#NV" marks the two entries without a participantID (not in the approved Prolific
+# export); reading it as NA keeps participantID an integer, as in the other two files
+choices <- read.delim("260206_1528_537_lotteryChoices.csv", na.strings = c("NA", "#NV"))
 subjects <- read.csv("allSubjects.csv", header = TRUE)
 prolificData <- read.csv("prolific_demographic_export_approved.csv")
 
 choicesP1 <- subset(choices, Part == 1)
-
-choices$ProlificID <- choices$participantID
-subjects$ProlificID <- subjects$participantID
-prolificData$ProlificID <- prolificData$participantID
 ```
 
 ## Preregistered exclusions
@@ -119,7 +117,7 @@ prolificData$tooFast <- 1 * (
     mean(log(prolificData$Time.taken)) - 2 * sd(log(prolificData$Time.taken))
 )
 
-keep_ids <- prolificData$Participant.id[prolificData$tooFast == 0]
+keep_ids <- prolificData$participantID[prolificData$tooFast == 0]
 
 choices <- subset(
   choices,
@@ -129,11 +127,11 @@ choices <- subset(
     Reliable >= 6 &
     AIUsageInStudy == 0 &
     Delegated >= 0 &
-    ProlificID %in% keep_ids
+    participantID %in% keep_ids
 )
 
-subjects  <- subset(subjects,  ProlificID %in% choices$ProlificID)
-choicesP1 <- subset(choicesP1, ProlificID %in% choices$ProlificID)
+subjects  <- subset(subjects,  participantID %in% choices$participantID)
+choicesP1 <- subset(choicesP1, participantID %in% choices$participantID)
 
 # Final analysis sample (paper: N = 233; EV = 118, Pref = 115)
 cat("Final sample size per condition (1 = EV, 0 = Preference-based):\n")
@@ -168,7 +166,7 @@ choicesP1 <- choicesP1 %>%
 
 # Participant-level Part-1 summaries
 p1_summaries <- choicesP1 %>%
-  group_by(ProlificID) %>%
+  group_by(participantID) %>%
   summarise(
     EVChoices    = sum(EVChoice),
     truePChoices = sum(truePChoice),
@@ -177,19 +175,19 @@ p1_summaries <- choicesP1 %>%
   )
 
 choices <- choices %>%
-  left_join(p1_summaries, by = "ProlificID") %>%
+  left_join(p1_summaries, by = "participantID") %>%
   # per-task Part-1 confidence (matched on participant x option set)
   left_join(
-    choicesP1 %>% select(ProlificID, OptionsetID, ConfidenceP1 = Confidence),
-    by = c("ProlificID", "OptionsetID")
+    choicesP1 %>% select(participantID, OptionsetID, ConfidenceP1 = Confidence),
+    by = c("participantID", "OptionsetID")
   ) %>%
   # participant-level demographics and post-task expectations
   left_join(
     subjects %>% select(
-      ProlificID, Female, Age, Education, HHIncome,
+      participantID, Female, Age, Education, HHIncome,
       ProbOfBadComputerChoices, ProbOfAbsurdComputerChoices, ComputerRiskTaking
     ),
-    by = "ProlificID"
+    by = "participantID"
   )
 ```
 
@@ -313,7 +311,7 @@ Preregistered one-sided WMW test on participant-average delegation
 ```{r wmw-test}
 delegAv <- choices %>%
   filter(Part == 2) %>%
-  group_by(Algorithm, ProlificID) %>%
+  group_by(Algorithm, participantID) %>%
   summarise(avDeleg = mean(Delegated, na.rm = TRUE), .groups = "drop") %>%
   mutate(Algorithm = factor(Algorithm, levels = c("Pref", "EV")))
 
@@ -356,7 +354,7 @@ table(choicesP1$ChoiceType[choicesP1$OptionsetID <= 8] == "P105")
 # 50-50; contrast that to...
 pBetChoices <- choicesP1 %>%
   filter(OptionsetID <= 8) %>% # among the relevant Option sets
-  group_by(ProlificID) %>%
+  group_by(participantID) %>%
   summarise(mean(PBetChosen)) # how often did the participant choose a p-bet
 prop.table(table(pBetChoices > 0.5))
 
@@ -391,8 +389,8 @@ prior delegated choices).
 
 ```{r feedback-history}
 choices <- choices %>%
-  arrange(ProlificID, WithinPartDecisionNumber) %>%
-  group_by(ProlificID) %>%
+  arrange(participantID, WithinPartDecisionNumber) %>%
+  group_by(participantID) %>%
   mutate(
     delegated_round = (Delegated == 1),
     zero_payoff     = (RelevantPayoff == 0 & Delegated == 1),
@@ -407,7 +405,7 @@ choices <- choices %>%
 # Preregistered model: treatment x (period + feedback history)
 delRegPreReg <- feols(
   Delegated ~ EVAlgorithm * (WithinPartDecisionNumber + zero_rate) | OptionsetID,
-  cluster = ~ProlificID,
+  cluster = ~participantID,
   data = subset(choices, Part == 2)
 )
 summary(delRegPreReg)
@@ -423,7 +421,7 @@ zero-outcome-history OR = 0.19, $p < 0.001$).
 delRegLogit <- feglm(
   Delegated ~ EVAlgorithm * (WithinPartDecisionNumber + zero_rate) | OptionsetID,
   family = "logit",
-  cluster = ~ProlificID,
+  cluster = ~participantID,
   data = subset(choices, Part == 2)
 )
 summary(delRegLogit)
@@ -442,7 +440,7 @@ round-1-only LPM reproduces the Boschloo result
 # 1st-round regression in the spirit of the preregistered model: treatment (fixing period to 1, and taking out the [non-existing] feedback history)
 delRegPreReg <- feols(
   Delegated ~ EVAlgorithm | OptionsetID,
-  cluster = ~ProlificID,
+  cluster = ~participantID,
   data = subset(choices, Part == 2 & WithinPartDecisionNumber == 1)
 )
 summary(delRegPreReg) # Note: two-sided p-value
@@ -461,7 +459,7 @@ test); Pref 50.0% vs. 72.5% (Boschloo $p = 0.078$; OR = 0.39, 95% CI [0.11, 1.29
 ```{r round1-outcome-round2-delegation}
 round12 <- choices %>%
   filter(Part == 2, WithinPartDecisionNumber %in% 1:2) %>%
-  select(ProlificID, EVAlgorithm, WithinPartDecisionNumber, Delegated, RelevantPayoff) %>%
+  select(participantID, EVAlgorithm, WithinPartDecisionNumber, Delegated, RelevantPayoff) %>%
   pivot_wider(names_from = WithinPartDecisionNumber,
               values_from = c(Delegated, RelevantPayoff)) %>%
   filter(Delegated_1 == 1, !is.na(Delegated_2)) %>%
@@ -505,7 +503,7 @@ what happens after non-delegation?
 ```{r round1-outcome-round2-nondelegation}
 round12non <- choices %>%
   filter(Part == 2, WithinPartDecisionNumber %in% 1:2) %>%
-  select(ProlificID, EVAlgorithm, WithinPartDecisionNumber, Delegated, RelevantPayoff) %>%
+  select(participantID, EVAlgorithm, WithinPartDecisionNumber, Delegated, RelevantPayoff) %>%
   pivot_wider(names_from = WithinPartDecisionNumber,
               values_from = c(Delegated, RelevantPayoff)) %>%
   filter(Delegated_1 == 0, !is.na(Delegated_2)) %>%
@@ -543,7 +541,7 @@ the realized zero share. Paper: expected 41.7% (EV) vs. 34.8% (Pref); realized 4
 
 ```{r exposure-to-zeros}
 # Payoff matrix of the Part-2 option sets, read from the raw decision-level file
-raw_choices <- read.delim("260206_1528_537_lotteryChoices.xls")
+raw_choices <- read.delim("260206_1528_537_lotteryChoices.csv")
 state_cols  <- grep("^State", names(raw_choices), value = TRUE)
 
 payoff_matrix <- raw_choices %>%
@@ -561,13 +559,13 @@ delegated_rounds <- choices %>%
 delegated_rounds %>%
   group_by(Algorithm) %>%
   summarise(n = n(),
-            participants = n_distinct(ProlificID),
+            participants = n_distinct(participantID),
             expectedZero = round(mean(pZero, na.rm = TRUE), 3),
             realizedZero = round(mean(Zero), 3),
             .groups = "drop")
 
 m_zero <- glm(Zero ~ EVAlgorithm, family = binomial, data = delegated_rounds)
-coeftest(m_zero, vcov = vcovCL(m_zero, cluster = delegated_rounds$ProlificID))
+coeftest(m_zero, vcov = vcovCL(m_zero, cluster = delegated_rounds$participantID))
 ```
 ### (ii) Does the EV pick match the participant's Part-1 preference?
 
@@ -581,8 +579,8 @@ next-round delegation 69.9%, 61.2%, 55.3%.
 ```{r mismatch-groups}
 delegation_panel <- choices %>%
   filter(Part == 2) %>%
-  arrange(ProlificID, WithinPartDecisionNumber) %>%
-  group_by(ProlificID) %>%
+  arrange(participantID, WithinPartDecisionNumber) %>%
+  group_by(participantID) %>%
   mutate(NextDelegated = lead(Delegated)) %>%
   ungroup() %>%
   filter(Delegated == 1, !is.na(NextDelegated), NextDelegated >= 0) %>%
@@ -594,7 +592,7 @@ delegation_panel <- choices %>%
 # Logit with participant-clustered standard errors
 cl_test <- function(formula, data) {
   m <- glm(formula, family = binomial, data = data)
-  round(coeftest(m, vcov = vcovCL(m, cluster = data$ProlificID)), 3)
+  round(coeftest(m, vcov = vcovCL(m, cluster = data$participantID)), 3)
 }
 
 delegation_panel %>%
@@ -637,14 +635,14 @@ cl_test(NextDelegated ~ Group + WithinPartDecisionNumber + Task, delegation_pane
 cl_test(NextDelegated ~ Group + Zero + WithinPartDecisionNumber + Task, delegation_panel)[2:4, ]
 m_zero_fe <- lm(Zero ~ Group + Task, data = delegation_panel)
 cat("Zero share by group, task fixed effects (LPM):\n")
-round(coeftest(m_zero_fe, vcov = vcovCL(m_zero_fe, cluster = delegation_panel$ProlificID))[2:3, ], 3)
+round(coeftest(m_zero_fe, vcov = vcovCL(m_zero_fe, cluster = delegation_panel$participantID))[2:3, ], 3)
 
 cat("\n--- Counterfactual for round 1 -> round 2 (EV): what if round-1 EV delegators whose pick\n",
     "    differed from their preference had continued as often as those whose pick matched?\n")
 r12_cf <- choices %>%
   filter(Part == 2, WithinPartDecisionNumber %in% 1:2) %>%
   mutate(Mismatch = 1 * (Option != PrefAlgoChoice)) %>%
-  select(ProlificID, EVAlgorithm, WithinPartDecisionNumber, Delegated, Mismatch) %>%
+  select(participantID, EVAlgorithm, WithinPartDecisionNumber, Delegated, Mismatch) %>%
   pivot_wider(names_from = WithinPartDecisionNumber, values_from = c(Delegated, Mismatch)) %>%
   filter(!is.na(Delegated_1), !is.na(Delegated_2))
 cf_stats <- function(d) {
@@ -661,7 +659,7 @@ round(cf_stats(r12_cf), 3)
 # Participant-level bootstrap interval for the shift (the share of the difference it
 # accounts for is too imprecise to report)
 set.seed(1)
-by_id <- split(r12_cf, r12_cf$ProlificID)
+by_id <- split(r12_cf, r12_cf$participantID)
 boot_shift <- replicate(2000, cf_stats(do.call(rbind, by_id[sample(names(by_id), replace = TRUE)]))["shift_in_EV_round2"])
 round(quantile(boot_shift, c(.025, .5, .975), na.rm = TRUE), 3)
 ```
@@ -709,7 +707,7 @@ matching and by 36.7 points after a mismatching pick (difference 16.7 points, $p
 ```{r mismatch-lpm}
 lpm_pp <- function(formula, data, terms) {
   m  <- lm(formula, data = data)
-  V  <- vcovCL(m, cluster = data$ProlificID)
+  V  <- vcovCL(m, cluster = data$participantID)
   ct <- coeftest(m, vcov = V)
   ci <- coefci(m, vcov. = V)
   round(cbind(pp = 100 * ct[terms, 1], lo = 100 * ci[terms, 1], hi = 100 * ci[terms, 2],
@@ -756,7 +754,7 @@ because the within-group part rests on only 28 otherwise-never-delegators.
 ```{r subgroup-accounting}
 wide <- choices %>%
   filter(Part == 2) %>%
-  select(ProlificID, EVAlgorithm, WithinPartDecisionNumber, Delegated) %>%
+  select(participantID, EVAlgorithm, WithinPartDecisionNumber, Delegated) %>%
   pivot_wider(names_from = WithinPartDecisionNumber, values_from = Delegated,
               names_prefix = "d")
 dmat <- as.matrix(wide[, paste0("d", 1:8)])
@@ -841,7 +839,7 @@ others12 %>%
   summarise(n = n(), round1 = round(100 * mean(d1), 1), round2 = round(100 * mean(d2), 1),
             change = round(round2 - round1, 1), .groups = "drop")
 others12_long <- others12 %>%
-  select(ProlificID, EVAlgorithm, d1, d2) %>%
+  select(participantID, EVAlgorithm, d1, d2) %>%
   pivot_longer(c(d1, d2), names_to = "round", values_to = "Delegated") %>%
   mutate(Round2 = 1 * (round == "d2"))
 cl_test(Delegated ~ EVAlgorithm * Round2, others12_long)
@@ -850,7 +848,7 @@ cl_test(Delegated ~ EVAlgorithm * Round2, others12_long)
 later <- choices %>%
   filter(Part == 2, WithinPartDecisionNumber >= 2) %>%
   left_join(choices %>% filter(Part == 2, WithinPartDecisionNumber == 1) %>%
-              select(ProlificID, D1 = Delegated), by = "ProlificID") %>%
+              select(participantID, D1 = Delegated), by = "participantID") %>%
   filter(!is.na(D1))
 later %>% group_by(Algorithm, D1) %>%
   summarise(n = n(), delegationRate = round(mean(Delegated), 3), .groups = "drop")
@@ -867,16 +865,16 @@ compare never-delegation across conditions (paper: 15.7% Pref vs. 3.4% EV).
 
 ```{r delegator-types}
 choices <- choices %>%
-  group_by(ProlificID) %>%
+  group_by(participantID) %>%
   mutate(sumDelegations = sum(Delegated)) %>%
   ungroup() %>%
   left_join(
-    prolificData %>% select(Participant.id, TimeInSeconds = Time.taken),
-    by = c("ProlificID" = "Participant.id")
+    prolificData %>% select(participantID, TimeInSeconds = Time.taken),
+    by = "participantID"
   )
 
 analysis_data <- choices %>%
-  group_by(ProlificID) %>%
+  group_by(participantID) %>%
   summarise(
     EVAlgorithm                 = first(EVAlgorithm),
     sumDelegations              = first(sumDelegations),
@@ -901,9 +899,9 @@ analysis_data <- choices %>%
     )
   ) %>%
   left_join(
-    subjects %>% select(ProlificID, RiskTaking, FinMarketExperience,
+    subjects %>% select(participantID, RiskTaking, FinMarketExperience,
                         FinanciallyResponsible, AIXperience, Reliable),
-    by = "ProlificID"
+    by = "participantID"
   )
 
 # Distribution of delegator types by condition (column 2 = EV)
@@ -997,11 +995,11 @@ chunk also creates `subjects2`, which is used in the section on reasons below).
 
 ```{r nondelegator-satisfaction-pref}
 NeverDelegate <- choices %>%
-  select(ProlificID, sumDelegations) %>%
+  select(participantID, sumDelegations) %>%
   distinct() %>%
   mutate(sumDeleg0 = (sumDelegations == 0))
 
-subjects2 <- subjects %>% left_join(NeverDelegate, by = "ProlificID")
+subjects2 <- subjects %>% left_join(NeverDelegate, by = "participantID")
 
 subjects2 %>%
   filter(EVAlgorithm == 0) %>%
@@ -1062,8 +1060,8 @@ they contribute no self-chosen decision (211 - 41 = 170).
 selfchoice <- choices %>%
   filter(Part == 2, Delegated == 0, Option > 0) %>%
   left_join(
-    analysis_data %>% select(ProlificID, DelegatorType, DelegationGroup),
-    by = "ProlificID"
+    analysis_data %>% select(participantID, DelegatorType, DelegationGroup),
+    by = "participantID"
   )
 
 # Decision level, by delegator type (n_decisions = self-chosen decisions,
@@ -1072,11 +1070,11 @@ selfchoice %>%
   group_by(DelegatorType) %>%
   summarise(avNonDom = mean(Nondominated, na.rm = TRUE),
             n_decisions = n(),
-            n_participants = n_distinct(ProlificID), .groups = "drop")
+            n_participants = n_distinct(participantID), .groups = "drop")
 
 # Participant level: average non-dominated rate, Never vs. AtLeastOnce
 partavg <- selfchoice %>%
-  group_by(ProlificID, DelegationGroup) %>%
+  group_by(participantID, DelegationGroup) %>%
   summarise(Nondominated = mean(Nondominated, na.rm = TRUE), .groups = "drop")
 
 partavg %>%
@@ -1107,7 +1105,7 @@ decision and are dropped, which affects 13 participants).
 ```{r preregistered-switching}
 switchdat <- choices %>%
   filter(Part == 2) %>%
-  group_by(ProlificID) %>%
+  group_by(participantID) %>%
   arrange(WithinPartDecisionNumber, .by_group = TRUE) %>%
   mutate(lagDelegated = lag(Delegated, 1),
          lagPayoff    = lag(RelevantPayoff, 1)) %>%
@@ -1119,7 +1117,7 @@ switchdat <- choices %>%
 
 # Rounds that follow a delegated round (paper: 799 observations, 209 participants)
 afterDeleg <- filter(switchdat, lagDelegated == 1)
-c(N = nrow(afterDeleg), participants = n_distinct(afterDeleg$ProlificID))
+c(N = nrow(afterDeleg), participants = n_distinct(afterDeleg$participantID))
 
 # Raw switching rates (paper: EV 30.3% / 55.6%; PREF 21.5% / 45.3%)
 afterDeleg %>%
@@ -1128,7 +1126,7 @@ afterDeleg %>%
 
 switchReg <- feols(
   SwitchToNon ~ PREF * ZeroPayoff | OptionsetID + WithinPartDecisionNumber,
-  cluster = ~ProlificID, data = afterDeleg
+  cluster = ~participantID, data = afterDeleg
 )
 summary(switchReg)
 
@@ -1136,7 +1134,7 @@ summary(switchReg)
 # paper: beta = -0.023, SE = 0.067, one-sided p = 0.633 (two-sided 0.734)
 ct <- coeftable(switchReg)
 pt(ct["PREF:ZeroPayoff", "t value"],
-   df = n_distinct(afterDeleg$ProlificID) - 1, lower.tail = FALSE)
+   df = n_distinct(afterDeleg$participantID) - 1, lower.tail = FALSE)
 ```
 
 Supplementary contrasts reported in the text: (a) only rounds following a zero-payoff
@@ -1148,24 +1146,24 @@ $p < 0.001$); (c) comparison with *all* other rounds 2--8 as the reference
 ```{r preregistered-switching-contrasts}
 # (a) after zero-payoff delegation only
 feols(SwitchToNon ~ PREF | OptionsetID + WithinPartDecisionNumber,
-      cluster = ~ProlificID, data = filter(afterDeleg, ZeroPayoff == 1)) %>% summary()
+      cluster = ~participantID, data = filter(afterDeleg, ZeroPayoff == 1)) %>% summary()
 
 # (b) zero vs. positive payoff after delegation, by condition
 feols(SwitchToNon ~ ZeroPayoff | OptionsetID + WithinPartDecisionNumber,
-      cluster = ~ProlificID, data = filter(afterDeleg, PREF == 0)) %>% summary()  # EV
+      cluster = ~participantID, data = filter(afterDeleg, PREF == 0)) %>% summary()  # EV
 feols(SwitchToNon ~ ZeroPayoff | OptionsetID + WithinPartDecisionNumber,
-      cluster = ~ProlificID, data = filter(afterDeleg, PREF == 1)) %>% summary()  # PREF
+      cluster = ~participantID, data = filter(afterDeleg, PREF == 1)) %>% summary()  # PREF
 
 # (c) "any other circumstances" = all rounds 2--8
 switchAll <- switchdat %>% mutate(ZeroAfterDeleg = 1 * (lagDelegated == 1 & lagPayoff == 0))
 switchRegAll <- feols(
   SwitchToNon ~ PREF * ZeroAfterDeleg | OptionsetID + WithinPartDecisionNumber,
-  cluster = ~ProlificID, data = switchAll
+  cluster = ~participantID, data = switchAll
 )
 summary(switchRegAll)
 ctA <- coeftable(switchRegAll)
 pt(ctA["PREF:ZeroAfterDeleg", "t value"],
-   df = n_distinct(switchAll$ProlificID) - 1, lower.tail = FALSE)
+   df = n_distinct(switchAll$participantID) - 1, lower.tail = FALSE)
 ```
 
 ## Exploratory: win-stay / lose-shift
@@ -1175,7 +1173,7 @@ to feedback"), and its decomposition by who produced the previous outcome.
 
 ```{r win-stay-lose-shift}
 choices <- choices %>%
-  group_by(ProlificID) %>%
+  group_by(participantID) %>%
   arrange(WithinPartDecisionNumber, .by_group = TRUE) %>%
   mutate(
     lagDelegated          = lag(Delegated, 1),
@@ -1196,7 +1194,7 @@ choices$lagWin <- 1 * (choices$lagRelevantPayoff > 0)
 # Pooled model: treatment x prior win
 winStayReg <- feols(
   switch ~ EVAlgorithm * lagWin | OptionsetID + WithinPartDecisionNumber,
-  cluster = ~ProlificID,
+  cluster = ~participantID,
   data = subset(choices, Part == 2 & WithinPartDecisionNumber > 1)
 )
 summary(winStayReg)
@@ -1221,7 +1219,7 @@ lose-shift after a delegated (algorithmic) loss.
 # EV condition
 winStayReg_EV <- feols(
   switch ~ lagDelegated * I(1 - lagWin) | OptionsetID + WithinPartDecisionNumber,
-  cluster = ~ProlificID,
+  cluster = ~participantID,
   data = subset(choices, EVAlgorithm == 1 & Part == 2 & WithinPartDecisionNumber > 1)
 )
 summary(winStayReg_EV)
@@ -1229,7 +1227,7 @@ summary(winStayReg_EV)
 # Preference-based condition
 winStayReg_Pref <- feols(
   switch ~ lagDelegated * I(1 - lagWin) | OptionsetID + WithinPartDecisionNumber,
-  cluster = ~ProlificID,
+  cluster = ~participantID,
   data = subset(choices, EVAlgorithm == 0 & Part == 2 & WithinPartDecisionNumber > 1)
 )
 summary(winStayReg_Pref)
@@ -1262,7 +1260,7 @@ delRegWConf <- feols(
   Delegated ~ EVAlgorithm * (WithinPartDecisionNumber + ConfidenceP1 +
     ProbOfAbsurdComputerChoices + ProbOfBadComputerChoices +
     EVChoices + truePChoices) | OptionsetID,
-  cluster = ~ProlificID,
+  cluster = ~participantID,
   data = subset(choices, Part == 2)
 )
 summary(delRegWConf)
@@ -1348,7 +1346,7 @@ treatment (EV vs. preference-based) and delegation type (delegators vs.
 never-delegators).
 
 ```{r figure4-reasons, fig.width=8, fig.height=4}
-subjects2 <- subjects %>% left_join(NeverDelegate, by = "ProlificID")
+subjects2 <- subjects %>% left_join(NeverDelegate, by = "participantID")
 
 subjects_long <- subjects2 %>%
   pivot_longer(cols = DontTrust:Other, names_to = "item", values_to = "clicked")
@@ -1356,7 +1354,7 @@ subjects_long <- subjects2 %>%
 # Group sizes for legend labels
 n_labels <- subjects_long %>%
   group_by(sumDeleg0, EVAlgorithm) %>%
-  summarise(n = n_distinct(ProlificID), .groups = "drop") %>%
+  summarise(n = n_distinct(participantID), .groups = "drop") %>%
   mutate(
     group = case_when(
       sumDeleg0 == TRUE  & EVAlgorithm == 0 ~ "Prefs--Never-delegators",
@@ -1415,10 +1413,10 @@ never-delegation 0 of 15 vs. 6 of 33 ($p = 0.053$). With a cut-off of 3: 83.3% v
 
 ```{r few-mistakes-expected}
 few_mistakes <- subjects %>%
-  inner_join(choices %>% filter(Part == 2) %>% group_by(ProlificID) %>%
+  inner_join(choices %>% filter(Part == 2) %>% group_by(participantID) %>%
                summarise(k = sum(Delegated == 1), n = sum(Delegated >= 0),
                          d1 = Delegated[WithinPartDecisionNumber == 1][1], .groups = "drop"),
-             by = "ProlificID")
+             by = "participantID")
 
 # one-sided Boschloo on arms (row 1 = EV, row 2 = Pref); "greater" = EV higher
 boschloo_ev <- function(x, ev, alternative) {
@@ -1471,10 +1469,10 @@ $p = 0.80$); about one in four delegators endorses either responsibility item.
 
 ```{r responsibility-by-hypothetical-choice}
 resp <- subjects2 %>%
-  left_join(choices %>% filter(Part == 2) %>% group_by(ProlificID) %>%
+  left_join(choices %>% filter(Part == 2) %>% group_by(participantID) %>%
               summarise(nValid = sum(Delegated >= 0),
                         delegShare = mean(Delegated[Delegated >= 0]), .groups = "drop"),
-            by = "ProlificID") %>%
+            by = "participantID") %>%
   mutate(Type = ifelse(sumDelegations == 0, "Never",
                 ifelse(sumDelegations == nValid, "Always", "Sometimes")),
          Hypothetical = ifelse(DelegateHyp10 == 1, "Delegate", "Decide myself"))
@@ -1611,23 +1609,23 @@ raw files independently of the exclusions already applied above (using `_raw` su
 so it is self-contained and can be run at any point in the script.
 
 ```{r exclusion-breakdown}
-choices_raw      <- read.delim("260206_1528_537_lotteryChoices.xls")
+choices_raw      <- read.delim("260206_1528_537_lotteryChoices.csv", na.strings = c("NA", "#NV"))
 prolificData_raw <- read.csv("prolific_demographic_export_approved.csv")
 
 cat("N recruited (Prolific export):", nrow(prolificData_raw), "\n")
 
-choices_raw <- subset(choices_raw, ProlificID %in% prolificData_raw$Participant.id)
+choices_raw <- subset(choices_raw, participantID %in% prolificData_raw$participantID)
 
 part2_raw <- subset(choices_raw, Part == 2)
-partvars <- part2_raw[!duplicated(part2_raw$ProlificID),
-                       c("ProlificID", "BotCheck1attempt", "Part1CQsPassedOnAttempt",
+partvars <- part2_raw[!duplicated(part2_raw$participantID),
+                       c("participantID", "BotCheck1attempt", "Part1CQsPassedOnAttempt",
                          "Part2CQsPassedOnAttempt", "Reliable", "AIUsageInStudy")]
 
 # Incomplete-data flag: participant has zero valid (Delegated >= 0) Part-2 rows
-valid_counts <- aggregate(Delegated ~ ProlificID, data = part2_raw,
+valid_counts <- aggregate(Delegated ~ participantID, data = part2_raw,
                            FUN = function(x) sum(x >= 0))
 names(valid_counts)[2] <- "nValid"
-partvars <- merge(partvars, valid_counts, by = "ProlificID", all.x = TRUE)
+partvars <- merge(partvars, valid_counts, by = "participantID", all.x = TRUE)
 partvars$incomplete <- is.na(partvars$nValid) | partvars$nValid == 0
 
 # Log-completion-time "too fast" rule
@@ -1636,8 +1634,8 @@ prolificData_raw$tooFast <- 1 * (
   prolificData_raw$logCompleTime <
     mean(log(prolificData_raw$Time.taken)) - 2 * sd(log(prolificData_raw$Time.taken))
 )
-partvars <- merge(partvars, prolificData_raw[, c("Participant.id", "tooFast")],
-                   by.x = "ProlificID", by.y = "Participant.id", all.x = TRUE)
+partvars <- merge(partvars, prolificData_raw[, c("participantID", "tooFast")],
+                   by = "participantID", all.x = TRUE)
 
 partvars$failBot      <- partvars$BotCheck1attempt != 1
 partvars$failComp     <- partvars$Part1CQsPassedOnAttempt > 2 |
