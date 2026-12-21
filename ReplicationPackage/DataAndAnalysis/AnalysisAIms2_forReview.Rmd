@@ -337,7 +337,7 @@ r_rb <- rank_biserial(x_pref, x_ev)
 cat("Rank-biserial r:", round(r_rb, 3), "\n")
 
 set.seed(1)
-B <- 2000
+B <- 20000  # enough draws for the interval to be stable to the reported digits
 boot_r <- replicate(B, {
   xb <- sample(x_pref, replace = TRUE)
   yb <- sample(x_ev,   replace = TRUE)
@@ -657,10 +657,11 @@ cf_stats <- function(d) {
 }
 round(cf_stats(r12_cf), 3)
 # Participant-level bootstrap interval for the shift (the share of the difference it
-# accounts for is too imprecise to report)
+# accounts for is too imprecise to report). Paper: 95% CI [0.5, 12.0] percentage points.
+# 20,000 draws, so that the interval is stable to the reported digit.
 set.seed(1)
 by_id <- split(r12_cf, r12_cf$participantID)
-boot_shift <- replicate(2000, cf_stats(do.call(rbind, by_id[sample(names(by_id), replace = TRUE)]))["shift_in_EV_round2"])
+boot_shift <- replicate(20000, cf_stats(do.call(rbind, by_id[sample(names(by_id), replace = TRUE)]))["shift_in_EV_round2"])
 round(quantile(boot_shift, c(.025, .5, .975), na.rm = TRUE), 3)
 ```
 
